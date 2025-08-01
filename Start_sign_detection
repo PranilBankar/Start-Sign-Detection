@@ -1,0 +1,141 @@
+import cv2
+import numpy as np
+from skimage.feature import hog
+from sklearn.svm import LinearSVC
+import os
+import time
+import matplotlib.pyplot as plt
+
+last_detection_time=0
+
+def extract_hog_features(img):
+    # Resize and convert to grayscale
+    img = cv2.resize(img, (64, 128))  # Standard size for HOG
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    
+    # Extract HOG features
+    features, _ = hog(gray, orientations=9, pixels_per_cell=(8, 8),
+                     cells_per_block=(2, 2), visualize=True)
+    return features
+
+def load_dataset(pos_path='Dataset/pos', neg_path='Dataset/neg'):
+    features = []
+    labels = []
+    
+    # Positive samples (label = 1)
+    for filename in os.listdir(pos_path):
+        img = cv2.imread(os.path.join(pos_path, filename))
+        features.append(extract_hog_features(img))
+        labels.append(1)
+    
+    # Negative samples (label = 0)
+    for filename in os.listdir(neg_path):
+        img = cv2.imread(os.path.join(neg_path, filename))
+        features.append(extract_hog_features(img))
+        labels.append(0)
+    
+    return np.array(features), np.array(labels)
+
+X, y = load_dataset(pos_path='dataset/pos', neg_path='dataset/neg')
+clf = LinearSVC(C=0.1, class_weight='balanced')  # Stronger regularization
+clf.fit(X, y)
+
+def detect_start_sign(frame, clf):
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    
+    # Sliding window approach
+    for scale in np.linspace(0.5, 1.5, 5):  # Multi-scale detection
+        resized = cv2.resize(gray, (int(gray.shape[1]*scale), int(gray.shape[0]*scale)))
+        
+        # Slide window across image
+        for (x, y, window) in sliding_window(resized, step_size=15, window_size=(128, 256)):
+            if window.shape[0] != 256 or window.shape[1] != 128:
+                continue
+                
+            # Extract HOG features and predict
+            features = extract_hog_features(cv2.cvtColor(window, cv2.COLOR_GRAY2BGR))
+          #  pred = clf.predict([features])[0]
+            decision_score = clf.decision_function([features])[0]
+            if decision_score > 0.6: 
+                return True
+            return False
+
+# Helper function for sliding window
+def sliding_window(image, step_size, window_size):
+    for y in range(0, image.shape[0] - window_size[1], step_size):
+        for x in range(0, image.shape[1] - window_size[0], step_size):
+            yield (x, y, image[y:y + window_size[1], x:x + window_size[0]])
+
+# def sliding_window(image, step_size, window_size):
+#     for y in range(0, image.shape[0] - window_size[1], step_size):
+#         for x in range(0, image.shape[1] - window_size[0], step_size):
+#             window = image[y:y + window_size[1], x:x + window_size[0]]
+            
+#             # Draw the window on the original image
+#             debug_img = image.copy()
+#             cv2.rectangle(debug_img, (x, y), 
+#                          (x + window_size[0], y + window_size[1]), 
+#                          (0, 255, 0), 2)
+            
+#             cv2.imshow("Sliding Window", debug_img)
+#             key = cv2.waitKey(30)
+#             if key == ord('q'):
+#                 return
+cap = cv2.VideoCapture(0,cv2.CAP_DSHOW)  # Webcam feed
+
+# def visualize_hog_features(frame):
+#     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+#     resized = cv2.resize(gray, (64, 128))
+    
+#     features, hog_image = hog(resized, orientations=9, pixels_per_cell=(8, 8),
+#                             cells_per_block=(2, 2), visualize=True)
+    
+#     plt.figure(figsize=(10,5))
+#     plt.subplot(121), plt.imshow(resized, cmap='gray')
+#     plt.subplot(122), plt.imshow(hog_image, cmap='gray')
+#     plt.show()
+
+# # Run on a cropped sign image
+# frame=cv2.imread("Dataset\pos\cropped2.png")
+# visualize_hog_features(frame)# On a known positive sample
+
+# positive_sample = cv2.imread("Dataset/pos/WIN_20250520_12_23_40_Pro (4).jpg")
+# features = extract_hog_features(positive_sample)
+# prediction = clf.predict([features])
+# decision_score = clf.decision_function([features])
+
+# print(f"Prediction: {prediction}, Score: {decision_score}")
+
+while True:
+    
+    ret, frame = cap.read()
+    current_time=time.time()
+    if not ret:
+        break
+    # if detect_start_sign(frame, clf) and (current_time - last_detection_time > 1.0):  # Only allow 1 detection per 2 seconds
+    #     print("1")
+    #     cv2.putText(frame, "START DETECTED", (10, 30), 
+    #         cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+    # last_detection_time = current_time
+    if detect_start_sign(frame, clf):
+        print("1")  # Send activation signal to car
+        cv2.putText(frame, "START DETECTED", (10, 30), 
+                   cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+    else :
+        print("0")
+        cv2.putText(frame, "START NOT DETECTED", (10, 30), 
+                   cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)    
+    
+    # cv2.imshow("START Sign Detector", frame)
+    # if cv2.waitKey(1) == ord('q'):
+    #     break
+    # ret, frame = cap.read()
+    # if not ret:
+    #     print("Error: Frame not read!")
+    # else:
+    #     print(f"Frame shape: {frame.shape}")  # Should be (height, width, 3)
+    #     cv2.imshow("Raw Frame", frame)
+    #     cv2.waitKey(1)
+
+cap.release()
+cv2.destroyAllWindows()
